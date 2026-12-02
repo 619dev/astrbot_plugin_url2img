@@ -40,7 +40,7 @@ DEFAULT_GENERATION_TIMEOUT_SECONDS = 600
     "astrbot_plugin_url2img",
     "facilisvelox",
     "将模型回复中的图片 URL 压缩为 JPEG 图片消息，并始终保留原始图片网址。",
-    "1.1.5",
+    "1.1.6",
 )
 class Url2ImgPlugin(Star):
     def __init__(self, context: Context, config=None):

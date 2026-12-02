@@ -16,7 +16,7 @@ else:
 
 
 _PATCH_MARK = "_url2img_img_urls_patch_installed"
-_PATCH_VERSION = 8
+_PATCH_VERSION = 9
 _PATCH_VERSION_ATTR = "_url2img_img_urls_patch_version"
 _ORIGINAL_QUERY_ATTR = "_url2img_original_query"
 _REQUEST_TIMEOUT_SECONDS = 600.0
@@ -191,8 +191,9 @@ def _wrap_completion_create(provider: Any) -> None:
         # AstrBot's provider defaults to 120 seconds. Image services often
         # finish just after that deadline, at which point their URL can no
         # longer reach the client. This affects waiting only, not retry count.
-        if _is_image_request({"messages": kwargs.get("messages", [])}):
+        if _is_image_request(kwargs):
             kwargs.setdefault("timeout", _REQUEST_TIMEOUT_SECONDS)
+            kwargs["messages"] = _with_image_persona(kwargs["messages"])
         completion = await original_create(*args, **kwargs)
         _inject_img_urls_as_message_content(completion)
         provider._url2img_last_completion = completion
@@ -228,24 +229,59 @@ def _latest_user_text(payloads: Any) -> str:
         return ""
 
     for message in reversed(list(messages)):
+        if isinstance(message, dict) and message.get("role") == "user":
+            return _message_text(message.get("content"))
+    return ""
+
+
+def _message_text(content: Any) -> str:
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, Iterable):
+        return ""
+    return "\n".join(
+        part["text"]
+        for part in content
+        if isinstance(part, dict)
+        and part.get("type") in {"text", "input_text"}
+        and isinstance(part.get("text"), str)
+    )
+
+
+def _with_image_persona(messages: list[dict]) -> list[dict]:
+    """Put the current persona context where user-prompt-only gateways can see it."""
+    settings = []
+    for message in messages:
+        if isinstance(message, dict) and message.get("role") in {"system", "developer"}:
+            if text := _message_text(message.get("content")).strip():
+                settings.append(text)
+    if not settings:
+        return messages
+
+    context = (
+        "生图时以本次请求为准。若画面是助手本人（例如自拍），请根据当前设定"
+        "呈现其外貌、发型、服装和风格。其他画面继续以用户指定的主体为准。"
+        "只使用与画面有关的设定，避免把设定文字绘制到画面中。\n"
+        + "\n\n".join(settings)
+    )
+    for index in range(len(messages) - 1, -1, -1):
+        message = messages[index]
         if not isinstance(message, dict) or message.get("role") != "user":
             continue
-        content = message.get("content", "")
+        content = message.get("content")
         if isinstance(content, str):
-            return content
-        if isinstance(content, Iterable):
-            parts = []
-            for item in content:
-                if isinstance(item, dict) and item.get("type") in {
-                    "text",
-                    "input_text",
-                }:
-                    text = item.get("text")
-                    if isinstance(text, str):
-                        parts.append(text)
-            return "\n".join(parts)
-        return ""
-    return ""
+            enhanced = (
+                f"{context}\n\n{content}"
+                if _TRIGGER_MODE == "suffix"
+                else f"{content}\n\n{context}"
+            )
+        elif isinstance(content, list):
+            part = {"type": "text", "text": context}
+            enhanced = [part, *content] if _TRIGGER_MODE == "suffix" else [*content, part]
+        else:
+            return messages
+        return [*messages[:index], {**message, "content": enhanced}, *messages[index + 1:]]
+    return messages
 
 
 def _extract_img_urls(completion: Any) -> list[str]:
