@@ -1,8 +1,8 @@
 name: astrbot_plugin_url2img
 display_name: URL 转图片
-desc: 将模型回复中的图片 URL 下载并压缩为 JPEG 图片消息，同时无条件保留原始图片网址作为保底。
-short_desc: 图片压缩为 JPG 发送，并始终保留原网址。
-version: v1.1.6
+desc: 支持自然语言生图和按 AstrBot 人格设定生成自拍。图片链接回复保留原网址、跳过 TTS，可选下载并压缩为 JPEG 发送。
+short_desc: 支持无前缀生图和人格自拍，图片网址回复跳过 TTS。
+version: v1.1.7
 author: facilisvelox
 repo: https://github.com/619dev/astrbot_plugin_url2img
 license: MIT

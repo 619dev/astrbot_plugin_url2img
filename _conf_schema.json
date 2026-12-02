@@ -2,7 +2,7 @@
   "output_mode": {
     "description": "图片输出模式",
     "type": "string",
-    "hint": "仅返回 URL 时不会下载任何图片文件；下载并发送时始终保留原始 URL，并附加图片消息。",
+    "hint": "两种模式都保留图片原网址并跳过 TTS。下载并发送模式会在下载成功时附加图片消息。",
     "options": [
       "url_only",
       "download_and_send"
@@ -18,19 +18,19 @@
   "generation_timeout_seconds": {
     "description": "生图请求超时（秒）",
     "type": "int",
-    "hint": "等待上游返回图片 URL 的最长时间。只发送一次请求，不会因延长等待而重试。建议 300～900 秒。",
+    "hint": "识别到生图请求且上游调用未指定超时时使用的等待时间。建议 300～900 秒。",
     "default": 600
   },
   "trigger_word": {
     "description": "画图触发词",
     "type": "string",
-    "hint": "只有用户消息命中此触发词时，才启用生图失败兜底。留空表示不启用该兜底。",
+    "hint": "可选的生图触发词。留空时仍会识别“发一张你的自拍”等自然语言画图请求。",
     "default": "img"
   },
   "trigger_mode": {
     "description": "触发词匹配模式",
     "type": "string",
-    "hint": "prefix=前缀，suffix=后缀，contains=包含。",
+    "hint": "仅用于匹配已配置的触发词。prefix=前缀，suffix=后缀，contains=包含。",
     "options": [
       "prefix",
       "suffix",

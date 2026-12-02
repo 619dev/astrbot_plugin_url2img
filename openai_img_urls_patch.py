@@ -16,12 +16,22 @@ else:
 
 
 _PATCH_MARK = "_url2img_img_urls_patch_installed"
-_PATCH_VERSION = 9
+_PATCH_VERSION = 10
 _PATCH_VERSION_ATTR = "_url2img_img_urls_patch_version"
 _ORIGINAL_QUERY_ATTR = "_url2img_original_query"
 _REQUEST_TIMEOUT_SECONDS = 600.0
 _TRIGGER_WORD = "img"
 _TRIGGER_MODE = "prefix"
+_IMAGE_INTENT = re.compile(
+    r"^(?:(?:请|麻烦|能不能|可以|能|帮我|给我|再|那就|那|你)\s*)*"
+    r"(?:(?:来\s*(?:一|几)?\s*张|发(?:送)?|拍|画|绘制|生成|做|制作)"
+    r"[^。！？!?\n]{0,24}?(?:自拍|照片|相片|图片|插画|头像|肖像|图)"
+    r"|(?:画|绘制)(?:一|几|个|只|幅|张)\S)"
+    r"|^(?:(?:please|can you|could you|would you)\s+)*"
+    r"(?:send|take|show|draw|make|generate|create)\b[^.!?\n]{0,80}"
+    r"\b(?:selfie|photo|picture|image|portrait|illustration)\b",
+    re.IGNORECASE,
+)
 
 
 def install_openai_img_urls_patch(
@@ -191,9 +201,14 @@ def _wrap_completion_create(provider: Any) -> None:
         # AstrBot's provider defaults to 120 seconds. Image services often
         # finish just after that deadline, at which point their URL can no
         # longer reach the client. This affects waiting only, not retry count.
-        if _is_image_request(kwargs):
+        prompt = _latest_user_text(kwargs)
+        has_trigger = _matches_image_trigger(prompt)
+        if has_trigger or _IMAGE_INTENT.match(prompt.lstrip()):
             kwargs.setdefault("timeout", _REQUEST_TIMEOUT_SECONDS)
-            kwargs["messages"] = _with_image_persona(kwargs["messages"])
+            kwargs["messages"] = _with_image_persona(
+                kwargs["messages"],
+                preserve_suffix=has_trigger and _TRIGGER_MODE == "suffix",
+            )
         completion = await original_create(*args, **kwargs)
         _inject_img_urls_as_message_content(completion)
         provider._url2img_last_completion = completion
@@ -209,8 +224,11 @@ def _wrap_completion_create(provider: Any) -> None:
 
 
 def _is_image_request(payloads: Any) -> bool:
-    """Return whether the latest user prompt matches the configured image trigger."""
     prompt = _latest_user_text(payloads)
+    return _matches_image_trigger(prompt) or bool(_IMAGE_INTENT.match(prompt.lstrip()))
+
+
+def _matches_image_trigger(prompt: str) -> bool:
     trigger = _TRIGGER_WORD
     if not prompt or not trigger:
         return False
@@ -248,7 +266,7 @@ def _message_text(content: Any) -> str:
     )
 
 
-def _with_image_persona(messages: list[dict]) -> list[dict]:
+def _with_image_persona(messages: list[dict], *, preserve_suffix: bool) -> list[dict]:
     """Put the current persona context where user-prompt-only gateways can see it."""
     settings = []
     for message in messages:
@@ -259,9 +277,11 @@ def _with_image_persona(messages: list[dict]) -> list[dict]:
         return messages
 
     context = (
-        "生图时以本次请求为准。若画面是助手本人（例如自拍），请根据当前设定"
-        "呈现其外貌、发型、服装和风格。其他画面继续以用户指定的主体为准。"
-        "只使用与画面有关的设定，避免把设定文字绘制到画面中。\n"
+        "生成图片时以本次请求为准。“你的自拍”指当前扮演的角色本人。"
+        "画该角色时，请把设定中的外貌、发型、服装和风格落实为具体画面。"
+        "若用户指定了其他主体，就按指定主体绘制。"
+        "只参考与画面有关的设定，避免把设定文字绘制到画面中。\n\n"
+        "当前角色设定及系统上下文\n"
         + "\n\n".join(settings)
     )
     for index in range(len(messages) - 1, -1, -1):
@@ -272,12 +292,22 @@ def _with_image_persona(messages: list[dict]) -> list[dict]:
         if isinstance(content, str):
             enhanced = (
                 f"{context}\n\n{content}"
-                if _TRIGGER_MODE == "suffix"
+                if preserve_suffix
                 else f"{content}\n\n{context}"
             )
         elif isinstance(content, list):
-            part = {"type": "text", "text": context}
-            enhanced = [part, *content] if _TRIGGER_MODE == "suffix" else [*content, part]
+            enhanced = content.copy()
+            for part_index, part in enumerate(content):
+                text = _message_text([part])
+                if text:
+                    text = (
+                        f"{context}\n\n{text}" if preserve_suffix else f"{text}\n\n{context}"
+                    )
+                    enhanced[part_index] = {
+                        **part,
+                        "text": text,
+                    }
+                    break
         else:
             return messages
         return [*messages[:index], {**message, "content": enhanced}, *messages[index + 1:]]
