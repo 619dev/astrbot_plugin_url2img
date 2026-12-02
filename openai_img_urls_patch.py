@@ -9,9 +9,14 @@ from typing import Any
 import astrbot.api.message_components as Comp
 from astrbot.api import logger
 
+if __package__:
+    from .url_parser import SegmentKind, split_image_urls
+else:
+    from url_parser import SegmentKind, split_image_urls
+
 
 _PATCH_MARK = "_url2img_img_urls_patch_installed"
-_PATCH_VERSION = 7
+_PATCH_VERSION = 8
 _PATCH_VERSION_ATTR = "_url2img_img_urls_patch_version"
 _ORIGINAL_QUERY_ATTR = "_url2img_original_query"
 _REQUEST_TIMEOUT_SECONDS = 600.0
@@ -60,7 +65,7 @@ def install_openai_img_urls_patch(
     original_query = ProviderOpenAIOfficial._query
 
     @wraps(original_query)
-    async def patched_query(self, payloads: dict, tools, *, request_max_retries=None):
+    async def patched_query(self, payloads: dict, tools, **query_kwargs):
         self._url2img_last_completion = None
         is_image_request = _is_image_request(payloads)
         if not is_image_request:
@@ -68,19 +73,19 @@ def install_openai_img_urls_patch(
                 self,
                 payloads,
                 tools,
-                request_max_retries=request_max_retries,
+                **query_kwargs,
             )
 
         _disable_openai_sdk_retries(self)
         _wrap_completion_create(self)
+        # AstrBot counts total attempts, including the initial request.
+        query_kwargs["request_max_retries"] = 1
         try:
             return await original_query(
                 self,
                 payloads,
                 tools,
-                # AstrBot 4.26.6 defines this value as total attempts and
-                # clamps it to a minimum of one.
-                request_max_retries=1,
+                **query_kwargs,
             )
         except Exception as exc:
             completion = getattr(self, "_url2img_last_completion", None)
@@ -95,7 +100,7 @@ def install_openai_img_urls_patch(
             # Provider exceptions trigger AstrBot's fallback-model loop. Never
             # re-raise an image request: return recovered URLs when available,
             # otherwise turn the failure into a terminal user-facing response.
-            output = "\n".join(valid_urls) if valid_urls else "生图失败"
+            output = _image_url_content(valid_urls) if valid_urls else "生图失败"
             chain = MessageChain(chain=[Comp.Plain(output)])
 
             response = LLMResponse(
@@ -351,9 +356,21 @@ def _inject_img_urls_as_message_content(completion: Any) -> None:
             continue
 
         try:
-            message.content = "\n".join(valid_urls)
+            message.content = _image_url_content(valid_urls)
         except Exception as exc:
             logger.warning(f"url2img failed to inject img_urls into content: {exc}")
+
+
+def _image_url_content(urls: list[str]) -> str:
+    lines = []
+    for url in urls:
+        segments = split_image_urls(url)
+        if len(segments) == 1 and segments[0].kind == SegmentKind.IMAGE_URL:
+            lines.append(url)
+        else:
+            # Preserve image identity for CDN URLs without an image suffix.
+            lines.append(f"![]({url})")
+    return "\n".join(lines)
 
 
 def _coerce_str_list(value: Any) -> list[str]:

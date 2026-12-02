@@ -10,6 +10,7 @@ from astrbot.api import logger
 from astrbot.api.event import AstrMessageEvent, filter
 import astrbot.api.message_components as Comp
 from astrbot.api.star import Context, Star, register
+from astrbot.core.message.message_event_result import ResultContentType
 from PIL import Image, ImageSequence
 
 try:
@@ -39,7 +40,7 @@ DEFAULT_GENERATION_TIMEOUT_SECONDS = 600
     "astrbot_plugin_url2img",
     "facilisvelox",
     "将模型回复中的图片 URL 压缩为 JPEG 图片消息，并始终保留原始图片网址。",
-    "1.1.2",
+    "1.1.5",
 )
 class Url2ImgPlugin(Star):
     def __init__(self, context: Context, config=None):
@@ -99,6 +100,9 @@ class Url2ImgPlugin(Star):
 
         if found_url:
             result.chain = new_chain
+            # AstrBot runs TTS only for LLM_RESULT after this hook.
+            if result.is_llm_result():
+                result.set_result_content_type(ResultContentType.GENERAL_RESULT)
         if converted_count:
             logger.info(f"url2img converted {converted_count} image URL(s).")
 
